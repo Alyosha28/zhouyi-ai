@@ -1,7 +1,13 @@
 import { showNotification, formatMarkdown, escapeHtml } from './ui.js';
+import {
+  buildLiuyaoPrompt,
+  buildZhouyiPrompt,
+  auditLiuyaoReport,
+  buildAuditCorrectionPrompt
+} from '../dist/zhouyi-engine.js';
 
 const API_BASE = 'https://api.deepseek.com/v1';
-const API_TIMEOUT = 30000;
+const API_TIMEOUT = 45000;
 
 let currentApiKey = '';
 let isChatting = false;
@@ -10,7 +16,9 @@ export function initChat() {
   const apiKeyInput = document.getElementById('api-key');
   if (apiKeyInput) {
     currentApiKey = apiKeyInput.value.trim();
-    apiKeyInput.addEventListener('input', () => { currentApiKey = apiKeyInput.value.trim(); });
+    apiKeyInput.addEventListener('input', () => {
+      currentApiKey = apiKeyInput.value.trim();
+    });
   }
 
   const sendBtn = document.getElementById('chat-send-btn');
@@ -33,8 +41,13 @@ export function initChat() {
 }
 
 export function updateChatWelcome(activeMethod, question) {
-  const welcome = document.getElementById('chat-welcome');
-  if (!welcome) return;
+  const messages = document.getElementById('chat-messages');
+  const badge = document.getElementById('chat-audit-badge');
+  if (badge) {
+    badge.style.display = 'none';
+    badge.textContent = '';
+    badge.className = 'audit-badge';
+  }
 
   const methodNames = {
     zhouyi: '周易64卦',
@@ -44,17 +57,32 @@ export function updateChatWelcome(activeMethod, question) {
 
   let text = `您好！我是您的AI命理师。您刚刚通过「${methodNames[activeMethod] || '占卜'}」`;
   if (question) text += `咨询了「${question}」的问题`;
-  text += '。我可以为您详细解读结果，或回答其他命理相关的问题。';
-  welcome.textContent = text;
+  text += '。当前卦盘已锁定，后续追问均基于此同一原盘解析，不会重起新卦。';
+
+  if (messages) {
+    messages.innerHTML = `
+      <div class="chat-message ai">
+        <div class="chat-avatar" aria-hidden="true">易</div>
+        <div class="chat-bubble" id="chat-welcome">${escapeHtml(text)}</div>
+      </div>
+    `;
+  }
+}
+
+function updateAuditBadge(status, text) {
+  const badge = document.getElementById('chat-audit-badge');
+  if (!badge) return;
+  badge.style.display = 'inline-flex';
+  badge.className = `audit-badge ${status}`;
+  badge.textContent = text;
 }
 
 export async function sendChatMessage() {
   const input = document.getElementById('chat-input');
   const btn = document.getElementById('chat-send-btn');
-  const messages = document.getElementById('chat-messages');
-  const question = input.value.trim();
+  const userMessage = input.value.trim();
 
-  if (!question) {
+  if (!userMessage) {
     showNotification('请输入您的问题', 'warning');
     return;
   }
@@ -67,16 +95,49 @@ export async function sendChatMessage() {
   isChatting = true;
   btn.disabled = true;
   input.value = '';
+  input.style.height = 'auto';
 
-  appendChatMessage('user', question);
-
+  appendChatMessage('user', userMessage);
   const typingId = appendTypingIndicator();
 
   try {
-    const contextInfo = buildContextInfo();
-    const response = await callDeepSeekAPI(question, contextInfo);
+    const ctx = window._currentDivinationContext;
+    const { messages, mode } = buildMessagesForContext(ctx, userMessage);
+    let response = await callDeepSeekMessages(messages);
+    let auditNote = '';
+
+    if (mode === 'liuyao' && ctx?.evidence) {
+      let audit = auditLiuyaoReport(response, ctx.evidence);
+      if (!audit.passed) {
+        updateAuditBadge('corrected', `↻ 检出 ${audit.violations.length} 项事实偏差，自动修正中...`);
+        const correctionPrompt = buildAuditCorrectionPrompt(audit.violations);
+        const retryMessages = [
+          ...messages,
+          { role: 'assistant', content: response },
+          { role: 'user', content: correctionPrompt }
+        ];
+        response = await callDeepSeekMessages(retryMessages);
+        audit = auditLiuyaoReport(response, ctx.evidence);
+        if (audit.passed) {
+          updateAuditBadge('corrected', '✓ 自动纠偏后事实校验通过');
+          auditNote = '事实校验：初稿检出排盘事实偏差，已自动修正并通过校验。';
+        } else {
+          updateAuditBadge('warning', `⚠ 仍有 ${audit.violations.length} 项事实提示`);
+          auditNote = `事实校验提示：${audit.violations.map(v => v.message).join('；')}`;
+        }
+      } else {
+        updateAuditBadge('passed', '✓ 事实校验通过');
+        auditNote = '事实校验：卦名、世应、六冲六合与动变方向校验通过。';
+      }
+    }
+
+    if (ctx) {
+      ctx.hasInitialInterpretation = true;
+      ctx.lastAiSummary = response.slice(0, 600);
+    }
+
     removeTypingIndicator(typingId);
-    appendChatMessage('ai', response);
+    appendChatMessage('ai', response, auditNote);
   } catch (error) {
     removeTypingIndicator(typingId);
     appendChatMessage('ai', `抱歉，AI 解读服务暂时不可用。错误信息：${error.message}`);
@@ -90,25 +151,29 @@ export async function sendChatMessage() {
 
 export function askAIDeepAnalysis() {
   const activeMethod = window._activeMethod || 'zhouyi';
-  const question = document.getElementById('question').value.trim();
+  const question = (document.getElementById('question')?.value || '').trim();
   const deepAnalysisQuestion = activeMethod === 'bazi'
     ? '请详细分析这个八字命盘，包括：1. 日主强弱分析 2. 格局判断 3. 喜用神分析 4. 大运流年建议 5. 事业财运感情健康建议'
-    : `请详细解读这个${activeMethod === 'zhouyi' ? '周易卦象' : '六爻卦象'}，包括：1. 卦象整体含义 2. 针对"${question || '当前问题'}"的具体解读 3. 吉凶判断 4. 行动建议 5. 注意事项`;
+    : `请依锁定原盘详细解读此${activeMethod === 'zhouyi' ? '周易卦象' : '六爻卦象'}（针对「${question || '当前所占'}」给出完整分析与行动建议）。`;
 
   const chatSection = document.getElementById('ai-chat-section');
-  chatSection.style.display = 'block';
-  document.getElementById('chat-input').value = deepAnalysisQuestion;
-  document.getElementById('chat-input').focus();
+  if (chatSection) chatSection.style.display = 'block';
+  const chatInput = document.getElementById('chat-input');
+  if (chatInput) {
+    chatInput.value = deepAnalysisQuestion;
+    chatInput.focus();
+  }
   showNotification('已为您准备好深度分析问题，点击发送即可', 'success');
 }
 
-function appendChatMessage(role, content) {
+function appendChatMessage(role, content, auditNote = '') {
   const messages = document.getElementById('chat-messages');
   const div = document.createElement('div');
   div.className = `chat-message ${role}`;
+  const noteHtml = auditNote ? `<div class="msg-audit-note">${escapeHtml(auditNote)}</div>` : '';
   div.innerHTML = `
     <div class="chat-avatar" aria-hidden="true">${role === 'ai' ? '易' : '我'}</div>
-    <div class="chat-bubble">${formatMarkdown(content)}</div>
+    <div class="chat-bubble">${formatMarkdown(content)}${noteHtml}</div>
   `;
   messages.appendChild(div);
   messages.scrollTop = messages.scrollHeight;
@@ -136,26 +201,81 @@ function removeTypingIndicator(id) {
   if (el) el.remove();
 }
 
-function buildContextInfo() {
-  const activeMethod = window._activeMethod || 'zhouyi';
-  const question = document.getElementById('question').value.trim();
-  let context = `用户通过${activeMethod === 'zhouyi' ? '周易64卦' : activeMethod === 'liuyao' ? '六爻占卜' : '八字测算'}进行占卜。`;
-  if (question) context += `用户问题：${question}。`;
-
-  if (activeMethod === 'bazi') {
-    const birthdate = document.getElementById('birthdate').value;
-    const birthhour = document.getElementById('birthhour').value;
-    const gender = document.getElementById('gender').value;
-    if (birthdate) context += `出生日期：${birthdate} ${birthhour}时，性别：${gender === 'male' ? '男' : '女'}。`;
+function buildMessagesForContext(ctx, userQuestion) {
+  if (ctx?.method === 'liuyao' && ctx.evidence) {
+    const isFollowUp = Boolean(ctx.hasInitialInterpretation);
+    const prompt = buildLiuyaoPrompt(
+      ctx.evidence,
+      isFollowUp
+        ? { followUpQuestion: userQuestion, previousSummary: ctx.lastAiSummary || '' }
+        : { followUpQuestion: userQuestion !== ctx.question ? userQuestion : undefined }
+    );
+    return {
+      mode: 'liuyao',
+      messages: [
+        { role: 'system', content: prompt.system },
+        { role: 'user', content: prompt.user }
+      ]
+    };
   }
 
-  const interp = document.getElementById('interpretation')?.textContent;
-  if (interp) context += `卦象解读：${interp.slice(0, 200)}...`;
+  if (ctx?.method === 'zhouyi' && ctx.analysis) {
+    const effectiveQuestion = ctx.question || userQuestion;
+    const prompt = buildZhouyiPrompt(ctx.analysis, effectiveQuestion);
+    const userContent = ctx.hasInitialInterpretation
+      ? `${prompt.user}\n\n【前序解读摘要（已锁定原卦）】\n${ctx.lastAiSummary || ''}\n\n【用户追问（请基于同一原卦回答）】\n${userQuestion}`
+      : `${prompt.user}\n\n【补充提问】\n${userQuestion}`;
+    return {
+      mode: 'zhouyi',
+      messages: [
+        { role: 'system', content: prompt.system },
+        { role: 'user', content: userContent }
+      ]
+    };
+  }
 
-  return context;
+  if (ctx?.method === 'bazi' && ctx.baZi) {
+    const { baZi, wuxing, yinyang, gender, birthdate, birthhour } = ctx;
+    const baziContext = [
+      `四柱：${baZi.year.stem}${baZi.year.branch}年 ${baZi.month.stem}${baZi.month.branch}月 ${baZi.day.stem}${baZi.day.branch}日 ${baZi.hour.stem}${baZi.hour.branch}时`,
+      `性别：${gender === 'male' ? '男' : '女'} | 出生日期：${birthdate || '-'} ${birthhour ?? ''}时`,
+      wuxing?.summary || '',
+      yinyang?.summary || '',
+      ctx.question ? `初始问题：${ctx.question}` : '',
+      ctx.hasInitialInterpretation && ctx.lastAiSummary ? `前序分析摘要：${ctx.lastAiSummary}` : ''
+    ].filter(Boolean).join('\n');
+
+    return {
+      mode: 'bazi',
+      messages: [
+        {
+          role: 'system',
+          content: '你是一位精通《渊海子平》《三命通会》的专业八字命理师。请严格基于传入的四柱干支与五行阴阳分析进行深入解答，不得篡改四柱，保持客观理性，用中文回答。'
+        },
+        {
+          role: 'user',
+          content: `${baziContext}\n\n用户提问：${userQuestion}`
+        }
+      ]
+    };
+  }
+
+  return {
+    mode: 'general',
+    messages: [
+      {
+        role: 'system',
+        content: '你是一位精通周易、六爻、八字的传统命理顾问。请用中文专业、理性地回答用户问题。'
+      },
+      {
+        role: 'user',
+        content: userQuestion
+      }
+    ]
+  };
 }
 
-async function callDeepSeekAPI(question, contextInfo) {
+async function callDeepSeekMessages(messages) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), API_TIMEOUT);
 
@@ -169,18 +289,9 @@ async function callDeepSeekAPI(question, contextInfo) {
       },
       body: JSON.stringify({
         model: 'deepseek-chat',
-        messages: [
-          {
-            role: 'system',
-            content: '你是一位精通周易、八字、六爻、风水等传统命理学的AI命理师。你的回答应该专业、准确、有深度，同时保持客观理性，不迷信。请用中文回答。'
-          },
-          {
-            role: 'user',
-            content: `${contextInfo}\n\n用户问题：${question}\n\n请从传统命理学角度给出专业解读，结合现代心理学和决策科学，提供有建设性的建议。`
-          }
-        ],
-        temperature: 0.7,
-        max_tokens: 2000
+        messages,
+        temperature: 0.5,
+        max_tokens: 2500
       }),
       signal: controller.signal
     });

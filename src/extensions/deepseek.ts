@@ -1,4 +1,18 @@
-import fetch, { Response as FetchResponse } from 'node-fetch';
+import fetch from 'node-fetch';
+import type { LiuyaoEvidenceBundle } from '../liuyao/types';
+import { buildLiuyaoPrompt, type LiuyaoPromptOptions } from '../interpretation/liuyaoPromptBuilder';
+import { auditLiuyaoReport, buildAuditCorrectionPrompt, type AuditResult } from '../interpretation/factAuditor';
+
+export interface DeepSeekChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+export interface DeepSeekGenerateOptions {
+  temperature?: number;
+  maxTokens?: number;
+  topP?: number;
+}
 
 interface DeepSeekMessage {
   role: string;
@@ -30,7 +44,7 @@ export class DeepSeekModel {
     this.apiKey = apiKey;
   }
 
-  async generate(prompt: string, options?: { temperature?: number; maxTokens?: number; topP?: number }): Promise<string> {
+  async generateWithMessages(messages: DeepSeekChatMessage[], options?: DeepSeekGenerateOptions): Promise<string> {
     const response = await fetch(this.baseUrl, {
       method: 'POST',
       headers: {
@@ -39,15 +53,10 @@ export class DeepSeekModel {
       },
       body: JSON.stringify({
         model: this.model,
-        messages: [
-          {
-            role: 'user',
-            content: prompt
-          }
-        ],
-        temperature: options?.temperature || 0.7,
-        max_tokens: options?.maxTokens || 1000,
-        top_p: options?.topP || 0.95
+        messages,
+        temperature: options?.temperature ?? 0.7,
+        max_tokens: options?.maxTokens ?? 1000,
+        top_p: options?.topP ?? 0.95
       })
     });
 
@@ -58,6 +67,10 @@ export class DeepSeekModel {
 
     const data = await response.json() as DeepSeekResponse;
     return data.choices?.[0]?.message?.content || '';
+  }
+
+  async generate(prompt: string, options?: DeepSeekGenerateOptions): Promise<string> {
+    return this.generateWithMessages([{ role: 'user', content: prompt }], options);
   }
 
   getName(): string {
@@ -106,5 +119,39 @@ export class DeepSeekInterpretationEnhancer {
     const prompt = `基于以下周易预测结果和基础解释，生成一个更详细、更专业的解释：\n\n预测结果：${JSON.stringify(context)}\n\n基础解释：${baseInterpretation}\n\n请提供一个全面、深入的解释，包括：\n1. 对结果的详细分析\n2. 可能的影响和建议\n3. 相关的周易原理\n4. 专业的解读视角\n\n输出应该清晰、专业，符合周易预测的传统解读方式。`;
 
     return this.deepSeekModel.generate(prompt);
+  }
+
+  async enhanceLiuyaoInterpretation(
+    evidence: LiuyaoEvidenceBundle,
+    options?: LiuyaoPromptOptions & DeepSeekGenerateOptions
+  ): Promise<{ content: string; audit: AuditResult }> {
+    const prompt = buildLiuyaoPrompt(evidence, options);
+    const messages: DeepSeekChatMessage[] = [
+      { role: 'system', content: prompt.system },
+      { role: 'user', content: prompt.user }
+    ];
+    const generateOpts: DeepSeekGenerateOptions = {
+      temperature: options?.temperature ?? 0.4,
+      maxTokens: options?.maxTokens ?? 1800,
+      topP: options?.topP ?? 0.95
+    };
+
+    const initialContent = await this.deepSeekModel.generateWithMessages(messages, generateOpts);
+    const initialAudit = auditLiuyaoReport(initialContent, evidence);
+    if (initialAudit.passed) {
+      return { content: initialContent, audit: initialAudit };
+    }
+
+    const correctionPrompt = buildAuditCorrectionPrompt(initialAudit.violations);
+    const correctedContent = await this.deepSeekModel.generateWithMessages(
+      [
+        ...messages,
+        { role: 'assistant', content: initialContent },
+        { role: 'user', content: correctionPrompt }
+      ],
+      generateOpts
+    );
+    const finalAudit = auditLiuyaoReport(correctedContent, evidence);
+    return { content: correctedContent, audit: finalAudit };
   }
 }

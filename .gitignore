@@ -2,10 +2,12 @@
 node_modules/
 
 # Build output
-dist/
+/dist/
 build/
 *.js.map
 *.d.ts
+!src/types/*.d.ts
+!frontend/dist/zhouyi-engine.js
 
 # IDE
 .vscode/

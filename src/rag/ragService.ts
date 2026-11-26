@@ -1,6 +1,7 @@
 import { KnowledgeEntry, searchKnowledge, getKnowledgeByCategory, getKnowledgeBySource, getKnowledgeByTag, getKnowledgeCount, knowledgeBase } from './knowledgeBase';
 import { BaZiInfo, FateAnalysis } from '../interfaces';
 import { wuxingMap } from '../fate/fateAnalyzer';
+import type { LiuyaoEvidenceBundle } from '../liuyao/types';
 
 export interface RagResult {
   query: string;
@@ -15,6 +16,10 @@ export interface RagSearchOptions {
   categories?: string[];
   minScore?: number;
 }
+
+const ENTRY_BY_ID = new Map<string, KnowledgeEntry>(
+  knowledgeBase.map((entry) => [entry.id, entry])
+);
 
 function extractKeywordsFromBaZi(baZiInfo: BaZiInfo): string[] {
   const { baZi } = baZiInfo;
@@ -87,6 +92,163 @@ export function augmentBaZiWithRag(baZiInfo: BaZiInfo, fateAnalysis: FateAnalysi
     })
   ];
   return queries.map(q => searchRag(q, { limit: 5 }));
+}
+
+/**
+ * Selectively retrieve classical Liuyao rules matching active chart features.
+ */
+export function augmentLiuyaoWithRag(evidence: LiuyaoEvidenceBundle): RagResult {
+  const { chart, yongShen, conditionReductions } = evidence;
+  const { lines, patterns, fuShenList } = chart;
+  const triggeredIds: string[] = [];
+  const triggers: string[] = [];
+
+  const addTrigger = (label: string, ...ids: string[]) => {
+    triggers.push(label);
+    for (const id of ids) {
+      if (!triggeredIds.includes(id)) {
+        triggeredIds.push(id);
+      }
+    }
+  };
+
+  if (yongShen.status === 'need_clarification') {
+    addTrigger('审题定用', 'bszz-005', 'zsby-001');
+  } else {
+    addTrigger('取用神', 'zsby-001');
+  }
+
+  const targetRel = yongShen.targetRelative;
+  const targetMatches = targetRel ? lines.filter((l) => l.liuQin === targetRel).length : 0;
+  if (targetMatches >= 2 || yongShen.candidates.length >= 2) {
+    addTrigger('用神两现', 'zsby-002');
+  }
+
+  const hasFuShenTrigger =
+    yongShen.status === 'missing_from_benGua' ||
+    yongShen.primary?.source === 'fuShen' ||
+    (targetRel !== null && fuShenList.some((f) => f.liuQin === targetRel));
+  if (hasFuShenTrigger) {
+    addTrigger('飞伏神', 'zsby-015', 'zsby-016');
+  }
+
+  const hasMonthDayTension = lines.some(
+    (l) =>
+      (l.wangShuai.isMonthControl && (l.wangShuai.isDayGenerate || l.wangShuai.isDaySupport || l.wangShuai.isDayJian)) ||
+      ((l.wangShuai.isMonthGenerate || l.wangShuai.isMonthJian) && l.wangShuai.isDayControl)
+  );
+  if (hasMonthDayTension) {
+    addTrigger('月日同权', 'zsby-003');
+  }
+
+  if (lines.some((l) => l.wangShuai.isKong)) {
+    addTrigger('旬空', 'zsby-004');
+  }
+
+  if (lines.some((l) => l.wangShuai.isMonthBroken)) {
+    addTrigger('月破', 'zsby-022');
+  }
+
+  if (lines.some((l) => l.wangShuai.isHiddenMove || l.wangShuai.isDayBroken)) {
+    addTrigger('暗动/日破', 'zsby-005');
+  }
+
+  if (lines.some((l) => l.isChanging && (l.wangShuai.isKong || l.wangShuai.isMonthBroken))) {
+    addTrigger('动不为破/动则不空', 'zsby-006');
+  }
+
+  if (lines.some((l) => l.isChanging)) {
+    addTrigger('动变层级', 'zsby-009', 'zsby-023');
+  }
+
+  if (
+    lines.some(
+      (l) =>
+        l.changed &&
+        (l.changed.relationToOriginal === '回头生' ||
+          l.changed.relationToOriginal === '回头克' ||
+          l.changed.relationToOriginal === '泄气' ||
+          l.changed.relationToOriginal === '耗气')
+    )
+  ) {
+    addTrigger('回头生克泄气', 'zsby-010');
+  }
+
+  if (lines.some((l) => l.changed && (l.changed.jinTui === '化进神' || l.changed.jinTui === '化退神'))) {
+    addTrigger('化进退神', 'zsby-011');
+  }
+
+  if (lines.some((l) => l.changed && (l.changed.changedTomb || l.changed.changedJue))) {
+    addTrigger('化墓化绝', 'bszz-003');
+  }
+
+  if (lines.some((l) => l.wangShuai.changShengOnMonth === '墓' || l.wangShuai.changShengOnDay === '墓')) {
+    addTrigger('入墓', 'zsby-004', 'bszz-004');
+  }
+
+  if (patterns.sanHeGroups.length > 0) {
+    addTrigger('三合局', 'zsby-012');
+  }
+
+  if (
+    patterns.benLiuChong ||
+    patterns.zhiLiuChong ||
+    patterns.benLiuHe ||
+    patterns.zhiLiuHe ||
+    patterns.chongHeTransition !== '无'
+  ) {
+    addTrigger('六冲六合', 'zsby-013');
+  }
+
+  if (patterns.fanYin.hasFanYin || patterns.fuYin.hasFuYin) {
+    addTrigger('反吟伏吟', 'zsby-014');
+  }
+
+  if (patterns.youHun || patterns.guiHun) {
+    addTrigger('游魂归魂', 'bszz-001');
+  }
+
+  if (patterns.duFa || patterns.duJing) {
+    addTrigger('独发独静', 'bszz-002');
+  }
+
+  if (conditionReductions.some((c) => /旺相不畏|衰克|阻而不败/.test(c.title + c.effect))) {
+    addTrigger('旺相不畏衰克', 'zsby-007');
+  }
+
+  if (conditionReductions.some((c) => /贪生忘克|通关|连续相生/.test(c.title + c.effect))) {
+    addTrigger('贪生忘克', 'zsby-008');
+  }
+
+  if (
+    conditionReductions.some((c) => /兄弟/.test(c.title + c.appliesTo)) ||
+    (evidence.category === 'wealth' && lines.some((l) => l.isChanging && l.liuQin === '兄弟'))
+  ) {
+    addTrigger('兄弟动辨析', 'zsby-020');
+  }
+
+  if (yongShen.status !== 'need_clarification') {
+    addTrigger('世应人我', 'zsby-021');
+    addTrigger('六神边界', 'zsby-017');
+    addTrigger('应期总注', 'zsby-018');
+  }
+
+  const matchedEntries = triggeredIds
+    .map((id) => ENTRY_BY_ID.get(id))
+    .filter((entry): entry is KnowledgeEntry => entry !== undefined);
+
+  const relevantQuotes = matchedEntries.map((e) => `【${e.source}·${e.title}】${e.content}`);
+  const augmentedAnalysis =
+    matchedEntries.length > 0
+      ? matchedEntries.map((e, i) => `${i + 1}. 【${e.source}·${e.title}】${e.content}`).join('\n')
+      : '未触发特定六爻经典法则。';
+
+  return {
+    query: triggers.join('、'),
+    matchedEntries,
+    augmentedAnalysis,
+    relevantQuotes
+  };
 }
 
 export function getRagStats(): { totalEntries: number; bySource: Record<string, number>; byCategory: Record<string, number> } {

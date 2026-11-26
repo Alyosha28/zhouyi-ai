@@ -104,7 +104,24 @@ function getYearBranch(year: number): EarthlyBranch {
   return earthlyBranches[index];
 }
 
-function getYearStemBranch(year: number, _month?: number, _day?: number, _hour?: number, _minute?: number, _second?: number): { stem: HeavenlyStem; branch: EarthlyBranch } {
+function getYearStemBranch(
+  year: number,
+  month?: number,
+  day?: number,
+  hour?: number,
+  minute?: number,
+  second?: number
+): { stem: HeavenlyStem; branch: EarthlyBranch } {
+  if (month !== undefined && day !== undefined) {
+    const eightChar = getEightChar(year, month, day, hour ?? 12, minute ?? 0, second ?? 0);
+    const yearGanZhi = eightChar.getYear();
+    const stemName = yearGanZhi.charAt(0);
+    const branchName = yearGanZhi.charAt(1);
+    return {
+      stem: stemNameToObject(stemName),
+      branch: branchNameToObject(branchName)
+    };
+  }
   return {
     stem: getYearStem(year),
     branch: getYearBranch(year)

@@ -1,6 +1,9 @@
 import { IInterpreter, InterpretationResult, InterpretationTemplate } from '../interfaces';
 import { DEFAULT_LANGUAGE, templates as defaultTemplates } from './i18n';
 import { DeepSeekInterpretationEnhancer, DeepSeekKeyManager } from '../extensions/deepseek';
+import type { LiuyaoEvidenceBundle } from '../liuyao/types';
+import { buildLiuyaoPrompt, type LiuyaoPromptOptions } from './liuyaoPromptBuilder';
+import { auditLiuyaoReport, type AuditResult } from './factAuditor';
 
 export class Interpreter implements IInterpreter {
   private templates: InterpretationTemplate[];
@@ -60,6 +63,39 @@ export class Interpreter implements IInterpreter {
       language: selectedTemplate.language,
       timestamp: new Date(),
       aiEnhanced: useAIEnhancement && this.deepSeekEnhancer !== null
+    };
+  }
+
+  async interpretLiuyao(
+    evidence: LiuyaoEvidenceBundle,
+    options?: LiuyaoPromptOptions & { useAIEnhancement?: boolean }
+  ): Promise<{ prompt: { system: string; user: string }; content: string; audit: AuditResult; aiEnhanced: boolean }> {
+    const prompt = buildLiuyaoPrompt(evidence, options);
+    if (options?.useAIEnhancement && this.deepSeekEnhancer) {
+      const enhanced = await this.deepSeekEnhancer.enhanceLiuyaoInterpretation(evidence, options);
+      return {
+        prompt,
+        content: enhanced.content,
+        audit: enhanced.audit,
+        aiEnhanced: true
+      };
+    }
+
+    const { benGua, zhiGua } = evidence.chart;
+    const summaryLines = [
+      `本卦：${benGua.fullName}（世在${benGua.shiPos}爻，应在${benGua.yingPos}爻）${zhiGua ? `，之卦：${zhiGua.fullName}` : ''}`,
+      evidence.yongShen.status === 'need_clarification'
+        ? `用神待明：${evidence.yongShen.clarificationPrompt || '请补充具体占问事体后再断。'}`
+        : `用神：${evidence.yongShen.primary ? `${evidence.yongShen.primary.liuQin}${evidence.yongShen.primary.branch}${evidence.yongShen.primary.element}（${evidence.yongShen.primary.strengthTier || '-'}）` : evidence.yongShen.targetRelative || '未现'}`,
+      `世应人我：${evidence.thingVsSelf.summary}`,
+      `格局摘要：${evidence.chart.patterns.activeSummary.join('；') || '无特殊格局'}`
+    ];
+    const content = summaryLines.join('\n');
+    return {
+      prompt,
+      content,
+      audit: auditLiuyaoReport(content, evidence),
+      aiEnhanced: false
     };
   }
 

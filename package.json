@@ -5,7 +5,7 @@
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
-    "build:browser": "tsc -p tsconfig.browser.json",
+    "build:browser": "esbuild src/browser.ts --bundle --format=esm --minify --outfile=frontend/dist/zhouyi-engine.js",
     "test": "jest",
     "test:coverage": "jest --coverage"
   },
@@ -24,6 +24,7 @@
     "@types/node": "^25.6.0",
     "@types/node-fetch": "^2.6.11",
     "babel-jest": "^30.3.0",
+    "esbuild": "^0.28.2",
     "jest": "^30.3.0",
     "typescript": "^5.4.5"
   }

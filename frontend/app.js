@@ -7,32 +7,34 @@ import { initChat, updateChatWelcome } from './modules/ai-chat.js';
 let activeMethod = 'zhouyi';
 window._activeMethod = activeMethod;
 
-console.log('Checking DOM ready state:', document.readyState);
-
-// Check if DOM is already ready (common with module scripts that are deferred)
 if (document.readyState === 'loading') {
-  console.log('DOM still loading, waiting for DOMContentLoaded');
   document.addEventListener('DOMContentLoaded', initAll);
 } else {
-  console.log('DOM already loaded, initializing now');
   initAll();
 }
 
 function initAll() {
-  console.log('Initializing app!');
   initTheme();
   initHistoryPanel();
   initChat();
   initMethodSelector();
+  initLiuyaoControls();
   initCalcButton();
   initShareButtons();
   initAutoResizeTextarea();
-  console.log('App initialization complete!');
   window.doFortune = doFortune;
+}
+
+function toggleFieldGroup(el, visible) {
+  if (!el) return;
+  el.style.display = visible ? 'block' : 'none';
+  el.setAttribute('aria-hidden', visible ? 'false' : 'true');
 }
 
 function initMethodSelector() {
   const options = document.querySelectorAll('.method-option');
+  const zhouyiFields = document.getElementById('zhouyi-fields');
+  const liuyaoFields = document.getElementById('liuyao-fields');
   const baziFields = document.getElementById('bazi-fields');
 
   options.forEach(opt => {
@@ -46,13 +48,9 @@ function initMethodSelector() {
       activeMethod = opt.dataset.method;
       window._activeMethod = activeMethod;
 
-      if (activeMethod === 'bazi') {
-        baziFields.style.display = 'block';
-        baziFields.setAttribute('aria-hidden', 'false');
-      } else {
-        baziFields.style.display = 'none';
-        baziFields.setAttribute('aria-hidden', 'true');
-      }
+      toggleFieldGroup(zhouyiFields, activeMethod === 'zhouyi');
+      toggleFieldGroup(liuyaoFields, activeMethod === 'liuyao');
+      toggleFieldGroup(baziFields, activeMethod === 'bazi');
     });
 
     opt.addEventListener('keydown', (e) => {
@@ -64,9 +62,81 @@ function initMethodSelector() {
   });
 }
 
+function formatLocalDateTimeInput(date = new Date()) {
+  const pad = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function initLiuyaoControls() {
+  const castModeSelect = document.getElementById('liuyao-cast-mode');
+  const manualLines = document.getElementById('liuyao-manual-lines');
+  const datetimeInput = document.getElementById('liuyao-datetime');
+  const nowBtn = document.getElementById('liuyao-now-btn');
+
+  if (castModeSelect && manualLines) {
+    const syncManualVisibility = () => {
+      toggleFieldGroup(manualLines, castModeSelect.value === 'manual');
+    };
+    castModeSelect.addEventListener('change', syncManualVisibility);
+    syncManualVisibility();
+  }
+
+  if (datetimeInput && !datetimeInput.value) {
+    datetimeInput.value = formatLocalDateTimeInput(new Date());
+  }
+
+  if (nowBtn && datetimeInput) {
+    nowBtn.addEventListener('click', () => {
+      datetimeInput.value = formatLocalDateTimeInput(new Date());
+    });
+  }
+}
+
 function initCalcButton() {
   const btn = document.getElementById('calc-btn');
-  btn.addEventListener('click', doFortune);
+  if (btn) btn.addEventListener('click', doFortune);
+}
+
+function buildClipboardExportText() {
+  const ctx = window._currentDivinationContext;
+  const name = document.getElementById('hexagram-name')?.textContent || '';
+  const interp = document.getElementById('interpretation')?.textContent || '';
+  const advice = document.getElementById('advice')?.textContent || '';
+
+  if (ctx?.method === 'liuyao' && ctx.chart) {
+    const { benGua, zhiGua, calendar, lines } = ctx.chart;
+    const lineNames = ['初爻', '二爻', '三爻', '四爻', '五爻', '上爻'];
+    const tableLines = [];
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const l = lines[i];
+      const mark = l.isShi ? '[世]' : l.isYing ? '[应]' : '    ';
+      const chg = l.changed ? ` -> ${l.changed.liuQin}${l.changed.stem}${l.changed.branch}${l.changed.element}(${l.changed.relationToOriginal})` : '';
+      tableLines.push(`${lineNames[i]} ${l.liuShen} ${l.liuQin} ${l.stem}${l.branch}${l.element} ${mark} ${l.wangShuai.strengthTier}${chg}`);
+    }
+    return [
+      `【六爻排盘结果】`,
+      ctx.question ? `占问：${ctx.question}` : '',
+      `四柱：${calendar.year.ganZhi}年 ${calendar.month.ganZhi}月 ${calendar.day.ganZhi}日 ${calendar.hour.ganZhi}时（节气：${calendar.solarTerm}，日空：${calendar.dayKongWang.join('')}）`,
+      `卦象：${benGua.fullName}${zhiGua ? ' 之 ' + zhiGua.fullName : '（静卦）'}`,
+      tableLines.join('\n'),
+      advice ? `\n提示：${advice}` : '',
+      `\n—— 来自 周易算命`
+    ].filter(Boolean).join('\n');
+  }
+
+  if (ctx?.method === 'zhouyi' && ctx.analysis) {
+    const a = ctx.analysis;
+    return [
+      `【周易64卦推演】`,
+      ctx.question ? `占问：${ctx.question}` : '',
+      `本卦：${a.benGua.fullName} | 之卦：${a.zhiGua.fullName} | 互卦：${a.huGua.fullName} | 错卦：${a.cuoGua.fullName} | 综卦：${a.zongGua.fullName}`,
+      `考变占：${a.zhuXiFocus.ruleName}`,
+      `主读：${a.zhuXiFocus.primaryTexts.join('；')}`,
+      `\n—— 来自 周易算命`
+    ].filter(Boolean).join('\n');
+  }
+
+  return `【周易算命结果】\n\n卦象：${name}\n\n解读：${interp}\n\n建议：${advice}\n\n—— 来自 周易算命`;
 }
 
 function initShareButtons() {
@@ -75,10 +145,7 @@ function initShareButtons() {
 
   if (textBtn) {
     textBtn.addEventListener('click', () => {
-      const name = document.getElementById('hexagram-name')?.textContent || '';
-      const interp = document.getElementById('interpretation')?.textContent || '';
-      const advice = document.getElementById('advice')?.textContent || '';
-      const text = `【周易算命结果】\n\n卦象：${name}\n\n解读：${interp}\n\n建议：${advice}\n\n—— 来自 周易算命`;
+      const text = buildClipboardExportText();
       navigator.clipboard.writeText(text).then(() => {
         showNotification('结果已复制到剪贴板', 'success');
       }).catch(() => {
@@ -114,7 +181,7 @@ function doFortune() {
 
   if (activeMethod === 'bazi') {
     const birthdate = document.getElementById('birthdate').value;
-    const birthhour = parseInt(document.getElementById('birthhour').value);
+    const birthhour = parseInt(document.getElementById('birthhour').value, 10);
 
     if (!birthdate) {
       showNotification('请选择出生日期', 'warning');
@@ -142,17 +209,31 @@ function doFortune() {
       const baZi = calculateBaZi(year, month, day, birthhour);
       const wuxing = analyzeWuxing(baZi);
       const yinyang = analyzeYinyang(baZi);
+      document.getElementById('zhouyi-result-section').style.display = 'none';
+      document.getElementById('liuyao-result-section').style.display = 'none';
       renderBaziResults(baZi, wuxing, yinyang);
+
+      window._currentDivinationContext = {
+        method: 'bazi',
+        question,
+        baZi,
+        wuxing,
+        yinyang,
+        gender: document.getElementById('gender')?.value || 'male',
+        birthdate,
+        birthhour,
+        createdAt: new Date().toISOString()
+      };
 
       saveRecord({
         method: 'bazi',
         summary: `日主${baZi.day.stem}${baZi.day.branch}，${wuxing.strongest}旺${wuxing.weakest}弱`
       });
 
+      document.getElementById('share-actions').style.display = 'flex';
       updateChatWelcome('bazi', question);
       if (apiKey) {
         document.getElementById('ai-chat-section').style.display = 'block';
-        document.getElementById('share-actions').style.display = 'flex';
       }
     } catch (error) {
       showNotification(error.message, 'error');
@@ -173,8 +254,8 @@ function doFortune() {
         record = renderLiuyaoResult();
       }
 
-      document.getElementById('timestamp').textContent = new Date().toLocaleDateString('zh-CN');
-      document.getElementById('confidence').textContent = '85%';
+      document.getElementById('timestamp').textContent = new Date().toLocaleString('zh-CN');
+      document.getElementById('confidence').textContent = activeMethod === 'liuyao' ? '专业排盘' : '经典推演';
       result.classList.add('show');
 
       saveRecord({
@@ -182,15 +263,15 @@ function doFortune() {
         summary: record.name + ' - ' + (record.meaning || '')
       });
 
+      document.getElementById('share-actions').style.display = 'flex';
       updateChatWelcome(activeMethod, question);
       if (apiKey) {
         document.getElementById('ai-chat-section').style.display = 'block';
-        document.getElementById('share-actions').style.display = 'flex';
       }
     } catch (error) {
       showNotification('占卜过程出错：' + error.message, 'error');
     } finally {
       hideLoading();
     }
-  }, 800);
+  }, 400);
 }

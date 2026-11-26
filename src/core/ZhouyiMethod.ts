@@ -1,263 +1,110 @@
-import { FortuneResult, FortuneMethod, ZhouyiHexagram, HexagramLine } from '../interfaces';
+import { FortuneResult, ZhouyiHexagram, HexagramLine } from '../interfaces';
 import { BaseFortuneMethod } from './FortuneTeller';
+import {
+  analyzeZhouyi,
+  castByCoins,
+  castByYarrow,
+  HexagramEntry,
+  YaoValue,
+  ZhouyiAnalysis
+} from '../zhouyi';
 
-const hexagramData: [string, string][] = [
-  ['111111', '乾'], ['000000', '坤'], ['100010', '屯'], ['010001', '蒙'],
-  ['111010', '需'], ['010111', '讼'], ['000010', '师'], ['010000', '比'],
-  ['111011', '小畜'], ['110111', '履'], ['111000', '泰'], ['000111', '否'],
-  ['101111', '同人'], ['111101', '大有'], ['001000', '谦'], ['000100', '豫'],
-  ['011110', '随'], ['100110', '蛊'], ['110000', '临'], ['000011', '观'],
-  ['100101', '噬嗑'], ['101001', '贲'], ['100000', '剥'], ['000001', '复'],
-  ['100111', '无妄'], ['111001', '大畜'], ['100001', '颐'], ['011100', '大过'],
-  ['010010', '坎'], ['101101', '离'], ['001110', '咸'], ['011100', '恒'],
-  ['001111', '遁'], ['111100', '大壮'], ['000101', '晋'], ['101000', '明夷'],
-  ['101011', '家人'], ['110101', '睽'], ['001010', '蹇'], ['010100', '解'],
-  ['110001', '损'], ['100011', '益'], ['111110', '夬'], ['011111', '姤'],
-  ['000110', '萃'], ['011000', '升'], ['010110', '困'], ['011010', '井'],
-  ['101110', '革'], ['011101', '鼎'], ['100100', '震'], ['001001', '艮'],
-  ['001011', '渐'], ['110100', '归妹'], ['101100', '丰'], ['001101', '旅'],
-  ['011011', '巽'], ['110110', '兑'], ['010011', '涣'], ['110010', '节'],
-  ['110011', '中孚'], ['001100', '小过'], ['101010', '既济'], ['010101', '未济']
-];
-
-const hexagramMap = new Map<string, string>(hexagramData);
-
-const hexagramMeanings: Record<string, string> = {
-  '乾': '元亨利贞，刚健中正', '坤': '元亨，利牝马之贞，厚德载物',
-  '屯': '元亨利贞，勿用有攸往', '蒙': '亨，匪我求童蒙，童蒙求我',
-  '需': '有孚光亨贞吉，利涉大川', '讼': '有孚窒惕中吉终凶',
-  '师': '贞丈人吉无咎', '比': '吉，原筮元永贞无咎',
-  '小畜': '亨，密云不雨', '履': '履虎尾不咥人亨',
-  '泰': '小往大来吉亨', '否': '否之匪人不利君子贞',
-  '同人': '同人于野亨', '大有': '元亨',
-  '谦': '亨君子有终', '豫': '利建侯行师',
-  '随': '元亨利贞无咎', '蛊': '元亨利涉大川',
-  '临': '元亨利贞', '观': '盥而不荐有孚颙若',
-  '噬嗑': '亨利用狱', '贲': '亨小利有攸往',
-  '剥': '不利有攸往', '复': '亨出入无疾朋来无咎',
-  '无妄': '元亨利贞', '大畜': '利贞不家食吉',
-  '颐': '贞吉观颐自求口实', '大过': '栋桡利有攸往亨',
-  '坎': '有孚维心亨行有尚', '离': '利贞亨畜牝牛吉',
-  '咸': '亨利贞取女吉', '恒': '亨无咎利贞利有攸往',
-  '遁': '亨小利贞', '大壮': '利贞',
-  '晋': '康侯用锡马蕃庶', '明夷': '利艰贞',
-  '家人': '利女贞', '睽': '小事吉',
-  '蹇': '利西南不利东北', '解': '利西南无所往来复吉',
-  '损': '有孚元吉无咎可贞', '益': '利有攸往利涉大川',
-  '夬': '扬于王庭孚号有厉', '姤': '女壮勿用取女',
-  '萃': '亨王假有庙', '升': '元亨用见大人',
-  '困': '亨贞大人吉无咎', '井': '改邑不改井无丧无得',
-  '革': '已日乃孚元亨利贞', '鼎': '元吉亨',
-  '震': '亨震来虩虩笑言哑哑', '艮': '艮其背不获其身',
-  '渐': '女归吉利贞', '归妹': '征凶无攸利',
-  '丰': '亨王假之勿忧', '旅': '小亨旅贞吉',
-  '巽': '小亨利有攸往', '兑': '亨利贞',
-  '涣': '亨王假有庙', '节': '亨苦节不可贞',
-  '中孚': '豚鱼吉利涉大川', '小过': '亨利贞可小事',
-  '既济': '亨小利贞初吉终乱', '未济': '亨小狐汔济濡其尾'
-};
-
-const yaoTexts: Record<string, string[]> = {
-  '乾': ['初九：潜龙勿用', '九二：见龙在田利见大人', '九三：君子终日乾乾夕惕若厉无咎', '九四：或跃在渊无咎', '九五：飞龙在天利见大人', '上九：亢龙有悔'],
-  '坤': ['初六：履霜坚冰至', '六二：直方大不习无不利', '六三：含章可贞或从王事无成有终', '六四：括囊无咎无誉', '六五：黄裳元吉', '上六：龙战于野其血玄黄'],
-  '屯': ['初九：磐桓利居贞利建侯', '六二：屯如邅如乘马班如匪寇婚媾女子贞不字十年乃字', '六三：即鹿无虞惟入于林中君子几不如舍往吝', '六四：乘马班如求婚媾往吉无不利', '九五：屯其膏小贞吉大贞凶', '上六：乘马班如泣血涟如'],
-  '蒙': ['初六：发蒙利用刑人用说桎梏以往吝', '九二：包蒙吉纳妇吉子克家', '六三：勿用取女见金夫不有躬无攸利', '六四：困蒙吝', '六五：童蒙吉', '上九：击蒙不利为寇利御寇'],
-  '需': ['初九：需于郊利用恒无咎', '九二：需于沙小有言终吉', '九三：需于泥致寇至', '六四：需于血出自穴', '九五：需于酒食贞吉', '上六：入于穴有不速之客三人来敬之终吉'],
-  '讼': ['初六：不永所事小有言终吉', '九二：不克讼归而逋其邑人三百户无眚', '六三：食旧德贞厉终吉或从王事无成', '九四：不克讼复即命渝安贞吉', '九五：讼元吉', '上九：或锡之鞶带终朝三褫之'],
-  '师': ['初六：师出以律否臧凶', '九二：在师中吉无咎王三锡命', '六三：师或舆尸凶', '六四：师左次无咎', '六五：田有禽利执言无咎长子帅师弟子舆尸贞凶', '上六：大君有命开国承家小人勿用'],
-  '比': ['初六：有孚比之无咎有孚盈缶终来有他吉', '六二：比之自内贞吉', '六三：比之匪人', '六四：外比之贞吉', '九五：显比王用三驱失前禽邑人不诫吉', '上六：比之无首凶'],
-  '小畜': ['初九：复自道何其咎吉', '九二：牵复吉', '九三：舆说辐夫妻反目', '六四：有孚血去惕出无咎', '九五：有孚挛如富以其邻', '上九：既雨既处尚德载妇贞厉月几望君子征凶'],
-  '履': ['初九：素履往无咎', '九二：履道坦坦幽人贞吉', '六三：眇能视跛能履履虎尾咥人凶武人为于大君', '九四：履虎尾愬愬终吉', '九五：夬履贞厉', '上九：视履考祥其旋元吉'],
-  '泰': ['初九：拔茅茹以其汇征吉', '九二：包荒用冯河不遐遗朋亡得尚于中行', '九三：无平不陂无往不复艰贞无咎', '六四：翩翩不富以其邻不戒以孚', '六五：帝乙归妹以祉元吉', '上六：城复于隍勿用师自邑告命贞吝'],
-  '否': ['初六：拔茅茹以其汇贞吉亨', '六二：包承小人吉大人否亨', '六三：包羞', '九四：有命无咎畴离祉', '九五：休否大人吉其亡其亡系于苞桑', '上九：倾否先否后喜'],
-  '同人': ['初九：同人于门无咎', '六二：同人于宗吝', '九三：伏戎于莽升其高陵三岁不兴', '九四：乘其墉弗克攻吉', '九五：同人先号啕而后笑大师克相遇', '上九：同人于郊无悔'],
-  '大有': ['初九：无交害匪咎艰则无咎', '九二：大车以载有攸往无咎', '九三：公用亨于天子小人弗克', '九四：匪其彭无咎', '六五：厥孚交如威如吉', '上九：自天佑之吉无不利'],
-  '谦': ['初六：谦谦君子用涉大川吉', '六二：鸣谦贞吉', '九三：劳谦君子有终吉', '六四：无不利撝谦', '六五：不富以其邻利用侵伐无不利', '上六：鸣谦利用行师征邑国'],
-  '豫': ['初六：鸣豫凶', '六二：介于石不终日贞吉', '六三：盱豫悔迟有悔', '九四：由豫大有得勿疑朋盍簪', '六五：贞疾恒不死', '上六：冥豫成有渝无咎'],
-  '随': ['初九：官有渝贞吉出门交有功', '六二：系小子失丈夫', '六三：系丈夫失小子随有求得利居贞', '九四：随有获贞凶有孚在道以明何咎', '九五：孚于嘉吉', '上六：拘系之乃从维之王用亨于西山'],
-  '蛊': ['初六：干父之蛊有子考无咎厉终吉', '九二：干母之蛊不可贞', '九三：干父之蛊小有悔无大咎', '六四：裕父之蛊往见吝', '六五：干父之蛊用誉', '上九：不事王侯高尚其事'],
-  '临': ['初九：咸临贞吉', '九二：咸临吉无不利', '六三：甘临无攸利既忧之无咎', '六四：至临无咎', '六五：知临大君之宜吉', '上六：敦临吉无咎'],
-  '观': ['初六：童观小人无咎君子吝', '六二：窥观利女贞', '六三：观我生进退', '六四：观国之光利用宾于王', '九五：观我生君子无咎', '上九：观其生君子无咎'],
-  '噬嗑': ['初九：屦校灭趾无咎', '六二：噬肤灭鼻无咎', '六三：噬腊肉遇毒小吝无咎', '九四：噬乾胏得金矢利艰贞吉', '六五：噬乾肉得黄金贞厉无咎', '上九：何校灭耳凶'],
-  '贲': ['初九：贲其趾舍车而徒', '六二：贲其须', '九三：贲如濡如永贞吉', '六四：贲如皤如白马翰如匪寇婚媾', '六五：贲于丘园束帛戋戋吝终吉', '上九：白贲无咎'],
-  '剥': ['初六：剥床以足蔑贞凶', '六二：剥床以辨蔑贞凶', '六三：剥之无咎', '六四：剥床以肤凶', '六五：贯鱼以宫人宠无不利', '上九：硕果不食君子得舆小人剥庐'],
-  '复': ['初九：不远复无祇悔元吉', '六二：休复吉', '六三：频复厉无咎', '六四：中行独复', '六五：敦复无悔', '上六：迷复凶有灾眚用行师终有大败以其国君凶至于十年不克征'],
-  '无妄': ['初九：无妄往吉', '六二：不耕获不菑畲则利有攸往', '六三：无妄之灾或系于牛行人之得邑人之灾', '九四：可贞无咎', '九五：无妄之疾勿药有喜', '上九：无妄行有眚无攸利'],
-  '大畜': ['初九：有厉利已', '九二：舆说輹', '九三：良马逐利艰贞曰闲舆卫利有攸往', '六四：童牛之牿元吉', '六五：豮豕之牙吉', '上九：何天之衢亨'],
-  '颐': ['初九：舍尔灵龟观我朵颐凶', '六二：颠颐拂经于丘颐征凶', '六三：拂颐贞凶十年勿用无攸利', '六四：颠颐吉虎视眈眈其欲逐逐无咎', '六五：拂经居贞吉不可涉大川', '上九：由颐厉吉利涉大川'],
-  '大过': ['初六：藉用白茅无咎', '九二：枯杨生稊老夫得其女妻无不利', '九三：栋桡凶', '九四：栋隆吉有它吝', '九五：枯杨生华老妇得其士夫无咎无誉', '上六：过涉灭顶凶无咎'],
-  '坎': ['初六：习坎入于坎窞凶', '九二：坎有险求小得', '六三：来之坎坎险且枕入于坎窞勿用', '六四：樽酒簋贰用缶纳约自牖终无咎', '九五：坎不盈祗既平无咎', '上六：系用徽纆寘于丛棘三岁不得凶'],
-  '离': ['初九：履错然敬之无咎', '六二：黄离元吉', '九三：日昃之离不鼓缶而歌则大耋之嗟凶', '九四：突如其来如焚如死如弃如', '六五：出涕沱若戚嗟若吉', '上九：王用出征有嘉折首获匪其丑无咎'],
-  '咸': ['初六：咸其拇', '六二：咸其腓凶居吉', '九三：咸其股执其随往吝', '九四：贞吉悔亡憧憧往来朋从尔思', '九五：咸其脢无悔', '上六：咸其辅颊舌'],
-  '恒': ['初六：浚恒贞凶无攸利', '九二：悔亡', '九三：不恒其德或承之羞贞吝', '九四：田无禽', '六五：恒其德贞妇人吉夫子凶', '上六：振恒凶'],
-  '遁': ['初六：遁尾厉勿用有攸往', '六二：执之用黄牛之革莫之胜说', '九三：系遁有疾厉畜臣妾吉', '九四：好遁君子吉小人否', '九五：嘉遁贞吉', '上九：肥遁无不利'],
-  '大壮': ['初九：壮于趾征凶有孚', '九二：贞吉', '九三：小人用壮君子用罔贞厉羝羊触藩羸其角', '九四：贞吉悔亡藩决不羸壮于大舆之輹', '六五：丧羊于易无悔', '上六：羝羊触藩不能退不能遂无攸利艰则吉'],
-  '晋': ['初六：晋如摧如贞吉罔孚裕无咎', '六二：晋如愁如贞吉受兹介福于其王母', '六三：众允悔亡', '九四：晋如硕鼠贞厉', '六五：悔亡失得勿恤往吉无不利', '上九：晋其角维用伐邑厉吉无咎贞吝'],
-  '明夷': ['初九：明夷于飞垂其翼君子于行三日不食有攸往主人有言', '六二：明夷夷于左股用拯马壮吉', '九三：明夷于南狩得其大首不可疾贞', '六四：入于左腹获明夷之心于出门庭', '六五：箕子之明夷利贞', '上六：不明晦初登于天后入于地'],
-  '家人': ['初九：闲有家悔亡', '六二：无攸遂在中馈贞吉', '九三：家人嗃嗃悔厉吉妇子嘻嘻终吝', '六四：富家大吉', '九五：王假有家勿恤吉', '上九：有孚威如终吉'],
-  '睽': ['初九：悔亡丧马勿逐自复见恶人无咎', '九二：遇主于巷无咎', '六三：见舆曳其牛掣其人天且劓无初有终', '九四：睽孤遇元夫交孚厉无咎', '六五：悔亡厥宗噬肤往何咎', '上九：睽孤见豕负涂载鬼一车先张之弧后说之弧匪寇婚媾往遇雨则吉'],
-  '蹇': ['初六：往蹇来誉', '九二：王臣蹇蹇匪躬之故', '九三：往蹇来反', '六四：往蹇来连', '九五：大蹇朋来', '上六：往蹇来硕吉利建侯'],
-  '解': ['初六：无咎', '九二：田获三狐得黄矢贞吉', '六三：负且乘致寇至贞吝', '九四：解而拇朋至斯孚', '六五：君子维有解吉有孚于小人', '上六：公用射隼于高墉之上获之无不利'],
-  '损': ['初九：已事遄往无咎酌损之', '九二：利贞征凶弗损益之', '六三：三人行则损一人一人行则得其友', '六四：损其疾使遄有喜无咎', '六五：或益之十朋之龟弗克违元吉', '上九：弗损益之无咎贞吉利有攸往得臣无家'],
-  '益': ['初九：利用为大作元吉无咎', '六二：或益之十朋之龟弗克违永贞吉王用享于帝吉', '六三：益之用凶事无咎有孚中行告公用圭', '六四：中行告公从利用为依迁国', '九五：有孚惠心勿问元吉有孚惠我德', '上九：莫益之或击之立心勿恒凶'],
-  '夬': ['初九：壮于前趾往不胜为咎', '九二：惕号莫夜有戎勿恤', '九三：壮于頄有凶君子夬夬独行遇雨若濡有愠无咎', '九四：臀无肤其行次且牵羊悔亡闻言不信', '九五：苋陆夬夬中行无咎', '上六：无号终有凶'],
-  '姤': ['初六：系于金柅贞吉有攸往见凶羸豕孚蹢躅', '九二：包有鱼无咎不利宾', '九三：臀无肤其行次且厉无大咎', '九四：包无鱼起凶', '九五：以杞包瓜含章有陨自天', '上九：姤其角吝无咎'],
-  '萃': ['初六：有孚不终乃乱乃萃若号一握为笑勿恤往无咎', '六二：引吉无咎孚乃利用禴', '六三：萃如嗟如无攸利往无咎小吝', '九四：大吉无咎', '九五：萃有位无咎匪孚元永贞悔亡', '上六：赍咨涕洟无咎'],
-  '升': ['初六：允升大吉', '九二：孚乃利用禴无咎', '九三：升虚邑', '六四：王用亨于岐山吉无咎', '六五：贞吉升阶', '上六：冥升利于不息之贞'],
-  '困': ['初六：臀困于株木入于幽谷三岁不觌', '九二：困于酒食朱绂方来利用享祀征凶无咎', '六三：困于石据于蒺藜入于其宫不见其妻凶', '九四：来徐徐困于金车吝有终', '九五：劓刖困于赤绂乃徐有说利用祭祀', '上六：困于葛藟于臲卼曰动悔有悔征吉'],
-  '井': ['初六：井泥不食旧井无禽', '九二：井谷射鲋瓮敝漏', '九三：井渫不食为我心恻可用汲王明并受其福', '六四：井甃无咎', '九五：井冽寒泉食', '上六：井收勿幕有孚元吉'],
-  '革': ['初九：巩用黄牛之革', '六二：已日乃革之征吉无咎', '九三：征凶贞厉革言三就有孚', '九四：悔亡有孚改命吉', '九五：大人虎变未占有孚', '上六：君子豹变小人革面征凶居贞吉'],
-  '鼎': ['初六：鼎颠趾利出否得妾以其子无咎', '九二：鼎有实我仇有疾不我能即吉', '九三：鼎耳革其行塞雉膏不食方雨亏悔终吉', '九四：鼎折足覆公餗其形渥凶', '六五：鼎黄耳金铉利贞', '上九：鼎玉铉大吉无不利'],
-  '震': ['初九：震来虩虩笑言哑哑震惊百里不丧匕鬯', '六二：震来厉亿丧贝跻于九陵勿逐七日得', '六三：震苏苏震行无眚', '九四：震遂泥', '六五：震往来厉亿无丧有事', '上六：震索索视矍矍征凶震不于其躬于其邻无咎婚媾有言'],
-  '艮': ['初六：艮其趾无咎利永贞', '六二：艮其腓不拯其随其心不快', '九三：艮其限列其夤厉熏心', '六四：艮其身无咎', '六五：艮其辅言有序悔亡', '上九：敦艮吉'],
-  '渐': ['初六：鸿渐于干小子厉有言无咎', '六二：鸿渐于磐饮食衎衎吉', '九三：鸿渐于陆夫征不复妇孕不育凶利御寇', '六四：鸿渐于木或得其桷无咎', '九五：鸿渐于陵妇三岁不孕终莫之胜吉', '上九：鸿渐于陆其羽可用为仪吉'],
-  '归妹': ['初九：归妹以娣跛能履征吉', '九二：眇能视利幽人之贞', '六三：归妹以须反归以娣', '九四：归妹愆期迟归有时', '六五：帝乙归妹其君之袂不如其娣之袂良月几望吉', '上六：女承筐无实士刲羊无血无攸利'],
-  '丰': ['初九：遇其配主虽旬无咎往有尚', '六二：丰其蔀日中见斗往得疑疾有孚发若吉', '九三：丰其沛日中见沫折其右肱无咎', '九四：丰其蔀日中见斗遇其夷主吉', '六五：来章有庆誉吉', '上六：丰其屋蔀其家窥其户阒其无人三岁不觌凶'],
-  '旅': ['初六：旅琐琐斯其所取灾', '六二：旅即次怀其资得童仆贞', '九三：旅焚其次丧其童仆贞厉', '九四：旅于处得其资斧我心不快', '六五：射雉一矢亡终以誉命', '上九：鸟焚其巢旅人先笑后号啕丧牛于易凶'],
-  '巽': ['初六：进退利武人之贞', '九二：巽在床下用史巫纷若吉无咎', '九三：频巽吝', '六四：悔亡田获三品', '九五：贞吉悔亡无不利无初有终先庚三日后庚三日吉', '上九：巽在床下丧其资斧贞凶'],
-  '兑': ['初九：和兑吉', '九二：孚兑吉悔亡', '六三：来兑凶', '九四：商兑未宁介疾有喜', '九五：孚于剥有厉', '上六：引兑'],
-  '涣': ['初六：用拯马壮吉', '九二：涣奔其机悔亡', '六三：涣其躬无悔', '六四：涣其群元吉涣有丘匪夷所思', '九五：涣汗其大号涣王居无咎', '上九：涣其血去逖出无咎'],
-  '节': ['初九：不出户庭无咎', '九二：不出门庭凶', '六三：不节若则嗟若无咎', '六四：安节亨', '九五：甘节吉往有尚', '上六：苦节贞凶悔亡'],
-  '中孚': ['初九：虞吉有他不燕', '九二：鸣鹤在阴其子和之我有好爵吾与尔靡之', '六三：得敌或鼓或罢或泣或歌', '六四：月几望马匹亡无咎', '九五：有孚挛如无咎', '上九：翰音登于天贞凶'],
-  '小过': ['初六：飞鸟以凶', '六二：过其祖遇其妣不及其君遇其臣无咎', '九三：弗过防之从或戕之凶', '九四：无咎弗过遇之往厉必戒勿用永贞', '六五：密云不雨自我西郊公弋取彼在穴', '上六：弗遇过之飞鸟离之凶是谓灾眚'],
-  '既济': ['初九：曳其轮濡其尾无咎', '六二：妇丧其茀勿逐七日得', '九三：高宗伐鬼方三年克之小人勿用', '六四：繻有衣袽终日戒', '九五：东邻杀牛不如西邻之禴祭实受其福', '上六：濡其首厉'],
-  '未济': ['初六：濡其尾吝', '九二：曳其轮贞吉', '六三：未济征凶利涉大川', '九四：贞吉悔亡震用伐鬼方三年有赏于大国', '六五：贞吉无悔君子之光有孚吉', '上九：有孚于饮酒无咎濡其首有孚失是']
-};
+export interface ZhouyiHexagramWithFullName extends ZhouyiHexagram {
+  fullName: string;
+}
 
 export class ZhouyiMethod extends BaseFortuneMethod {
   constructor() {
     super('Zhouyi', 'Traditional Chinese Zhouyi divination method');
   }
 
-  async execute(question: string): Promise<FortuneResult> {
-    const hexagram = this.coinCastMethod();
+  async execute(question: string, castMethod: 'coins' | 'yarrow' = 'coins'): Promise<FortuneResult> {
+    const cast = castMethod === 'yarrow' ? castByYarrow() : castByCoins();
+    const analysis = analyzeZhouyi(cast.yaoValues);
+    const originalHexagram = this.toZhouyiHexagram(analysis.benGua, cast.yaoValues, analysis.zhiGua);
+
     return {
       question,
-      answer: this.generateAnswer(hexagram),
+      answer: this.generateAnswer(analysis),
       method: this.name,
       timestamp: new Date(),
       details: {
-        originalHexagram: hexagram,
-        transformedHexagram: hexagram.transformedHexagram
+        // Top-level fields required by core.test.js and basic-usage.js
+        upperTrigram: originalHexagram.upperTrigram,
+        lowerTrigram: originalHexagram.lowerTrigram,
+        hexagramNumber: originalHexagram.hexagramNumber,
+        name: originalHexagram.name,
+        fullName: originalHexagram.fullName,
+        meaning: originalHexagram.meaning,
+        lines: originalHexagram.lines,
+        changingLines: originalHexagram.changingLines,
+        transformedHexagram: originalHexagram.transformedHexagram,
+        // Extended Zhouyi analysis fields
+        originalHexagram,
+        zhiGua: analysis.zhiGua,
+        huGua: analysis.huGua,
+        cuoGua: analysis.cuoGua,
+        zongGua: analysis.zongGua,
+        zhuXiFocus: analysis.zhuXiFocus,
+        yaoValues: cast.yaoValues,
+        castMethod: cast.method
       }
     };
   }
 
-  coinCastMethod(): ZhouyiHexagram {
-    const lines: HexagramLine[] = [];
-    for (let i = 1; i <= 6; i++) {
-      const coins = [
-        Math.random() < 0.5 ? 2 : 3,
-        Math.random() < 0.5 ? 2 : 3,
-        Math.random() < 0.5 ? 2 : 3
-      ];
-      const sum = coins.reduce((a, b) => a + b, 0);
-      const isYang = sum % 2 === 1;
-      const isChanging = sum === 6 || sum === 9;
-      lines.push({
-        position: i,
-        isChanging,
-        text: isYang ? (isChanging ? '九（动）' : '九') : (isChanging ? '六（动）' : '六')
-      });
-    }
-    const binaryStr = lines.map(l => (l.text.includes('九') ? '1' : '0')).join('');
-    const name = hexagramMap.get(binaryStr) || '未知卦';
-    const meaning = hexagramMeanings[name] || '';
-    const trigrams = ['乾', '坤', '震', '巽', '坎', '离', '艮', '兑'];
-    const upperLines = lines.slice(0, 3);
-    const lowerLines = lines.slice(3);
-    const upperTrigram = trigrams[this.getTrigramIndex(upperLines)] || '乾';
-    const lowerTrigram = trigrams[this.getTrigramIndex(lowerLines)] || '乾';
-    const changingLines = lines.filter(l => l.isChanging).map(l => l.position);
-    const yaoTextArray = yaoTexts[name] || lines.map((l, i) => `第${i + 1}爻：${l.text}`);
-    const detailedLines = lines.map((l, i) => ({
-      ...l,
-      text: yaoTextArray[i] || l.text
-    }));
-    let hexagramNumber = 0;
-    for (const [key, val] of hexagramData) {
-      hexagramNumber++;
-      if (val === name) break;
-    }
+  coinCastMethod(seed?: string): ZhouyiHexagramWithFullName {
+    const cast = castByCoins(seed);
+    const analysis = analyzeZhouyi(cast.yaoValues);
+    return this.toZhouyiHexagram(analysis.benGua, cast.yaoValues, analysis.zhiGua);
+  }
 
-    let transformedHexagram: ZhouyiHexagram | undefined;
-    if (changingLines.length > 0) {
-      transformedHexagram = this.createTransformedHexagram(lines);
-    }
+  yarrowStalkMethod(seed?: string): ZhouyiHexagramWithFullName {
+    const cast = castByYarrow(seed);
+    const analysis = analyzeZhouyi(cast.yaoValues);
+    return this.toZhouyiHexagram(analysis.benGua, cast.yaoValues, analysis.zhiGua);
+  }
+
+  private toZhouyiHexagram(
+    entry: HexagramEntry,
+    yaoValues?: YaoValue[],
+    zhiEntry?: HexagramEntry
+  ): ZhouyiHexagramWithFullName {
+    const lines: HexagramLine[] = entry.yaoCi.map((text, idx) => {
+      const yao = yaoValues?.[idx];
+      const isChanging = yao === 6 || yao === 9;
+      return {
+        position: idx + 1,
+        isChanging,
+        text
+      };
+    });
+
+    const changingLines = lines.filter((l) => l.isChanging).map((l) => l.position);
+    const transformedHexagram =
+      changingLines.length > 0 && zhiEntry ? this.toZhouyiHexagram(zhiEntry) : undefined;
 
     return {
-      upperTrigram,
-      lowerTrigram,
-      hexagramNumber,
-      name,
-      meaning,
-      lines: detailedLines,
+      upperTrigram: entry.upperTrigram,
+      lowerTrigram: entry.lowerTrigram,
+      hexagramNumber: entry.kingWenNumber,
+      name: entry.shortName,
+      fullName: entry.fullName,
+      meaning: entry.guaCi,
+      lines,
       changingLines,
       transformedHexagram
     };
   }
 
-  yarrowStalkMethod(): ZhouyiHexagram {
-    return this.coinCastMethod();
-  }
+  private generateAnswer(analysis: ZhouyiAnalysis): string {
+    const { benGua, zhiGua, changingPositions, zhuXiFocus } = analysis;
+    const changingInfo =
+      changingPositions.length > 0 ? `动爻在第${changingPositions.join('、')}爻，` : '无动爻，';
+    const transformedInfo =
+      changingPositions.length > 0
+        ? `之卦为${zhiGua.fullName}（第${zhiGua.kingWenNumber}卦），${zhiGua.guaCi}`
+        : '';
 
-  private createTransformedHexagram(originalLines: HexagramLine[]): ZhouyiHexagram {
-    const transformedLines: HexagramLine[] = originalLines.map(l => {
-      const isYang = !l.text.includes('九');
-      const newText = isYang ? '六' : '九';
-      return {
-        position: l.position,
-        isChanging: false,
-        text: newText
-      };
-    });
-
-    const binaryStr = transformedLines.map(l => (l.text.includes('九') ? '1' : '0')).join('');
-    const name = hexagramMap.get(binaryStr) || '未知卦';
-    const meaning = hexagramMeanings[name] || '';
-    const trigrams = ['乾', '坤', '震', '巽', '坎', '离', '艮', '兑'];
-    const upperLines = transformedLines.slice(0, 3);
-    const lowerLines = transformedLines.slice(3);
-    const upperTrigram = trigrams[this.getTrigramIndex(upperLines)] || '乾';
-    const lowerTrigram = trigrams[this.getTrigramIndex(lowerLines)] || '乾';
-    const yaoTextArray = yaoTexts[name] || transformedLines.map((l, i) => `第${i + 1}爻：${l.text}`);
-    const detailedLines = transformedLines.map((l, i) => ({
-      ...l,
-      text: yaoTextArray[i] || l.text
-    }));
-    let hexagramNumber = 0;
-    for (const [key, val] of hexagramData) {
-      hexagramNumber++;
-      if (val === name) break;
-    }
-    return {
-      upperTrigram,
-      lowerTrigram,
-      hexagramNumber,
-      name,
-      meaning,
-      lines: detailedLines,
-      changingLines: []
-    };
-  }
-
-  private getTrigramIndex(lines: HexagramLine[]): number {
-    const binary = lines.map(l => l.text.includes('九') ? 1 : 0).join('');
-    const trigramMap: Record<string, number> = {
-      '111': 0, '110': 1, '101': 2, '100': 3,
-      '011': 4, '010': 5, '001': 6, '000': 7
-    };
-    return trigramMap[binary] ?? 0;
-  }
-
-  private generateAnswer(hexagram: ZhouyiHexagram): string {
-    let changingInfo = hexagram.changingLines && hexagram.changingLines.length > 0
-      ? `动爻在第${hexagram.changingLines.join('、')}爻，`
-      : '无动爻，';
-    let transformedInfo = '';
-    if (hexagram.transformedHexagram) {
-      transformedInfo = `之卦为${hexagram.transformedHexagram.name}卦（第${hexagram.transformedHexagram.hexagramNumber}卦），${hexagram.transformedHexagram.meaning}。`;
-    }
-    return `所得卦象为${hexagram.name}卦（第${hexagram.hexagramNumber}卦），${hexagram.meaning}。${changingInfo}卦辞曰：${hexagram.meaning}。${transformedInfo}${hexagram.lines ? hexagram.lines.filter(l => l.isChanging).map(l => l.text).join('；') : ''}`;
+    return `所得卦象为${benGua.fullName}（第${benGua.kingWenNumber}卦），${benGua.guaCi}${changingInfo}${transformedInfo}【${zhuXiFocus.ruleName}】${zhuXiFocus.primaryTexts.join(' ')}`;
   }
 }
